@@ -10,21 +10,29 @@
   var SESSION_KEY = 'ai_office_session';
   var MODE_KEY = 'ai_office_room_mode';
   var TURNS_KEY = 'ai_office_room_turns';
+  var ASK_KEY = 'ai_office_room_ask';
+  var JOIN_KEY = 'ai_office_room_join';
   var DESK_POLL_MS = 25000;
   var ROOM_POLL_MS = 28000;
+  var FAST_POLL_MS = 4000;
   var MEETING_HEADER = /^\s*\[자동 회의\s*\d+\s*\/\s*\d+\]\s*주제\s*:\s*/;
   var PLACEHOLDERS = {
     single: '메타 뮤즈에게 한 번만 물어볼 내용을 적어 주세요',
+    geminiSingle: '제미나이에게 한 번만 물어볼 내용을 적어 주세요',
     meeting: '회의 주제를 적어 주세요 (예: 12월 올리브영 프로모션 기획)'
   };
   var DESK_PLACEHOLDERS = {
     pickle: '피클AI에게 지시할 내용을 적어 주세요',
-    muse: '메타 뮤즈에게 지시할 내용을 적어 주세요'
+    muse: '메타 뮤즈에게 지시할 내용을 적어 주세요',
+    gemini: '제미나이에게 지시할 내용을 적어 주세요'
   };
   var SPEAKERS = {
     pickle: { name: '피클AI', avatar: '🐟', cls: 'pickle' },
-    muse: { name: '메타 뮤즈', avatar: '🎼', cls: 'muse' }
+    muse: { name: '메타 뮤즈', avatar: '🎼', cls: 'muse' },
+    gemini: { name: '제미나이', avatar: '✨', cls: 'gemini' }
   };
+  // 회의 참여자 순서(표시 순서 = 발언 순서). 기본은 메타 뮤즈 → 피클AI.
+  var JOIN_ORDER = ['agent-room', 'pickle', 'gemini'];
 
   var dom = {
     loginScreen: document.getElementById('login-screen'),
@@ -43,6 +51,7 @@
     deskSend: document.getElementById('desk-send'),
     deskStatus: document.getElementById('desk-status'),
     deskTargets: document.getElementById('desk-targets'),
+    geminiNotice: document.getElementById('gemini-notice'),
     roomList: document.getElementById('room-list'),
     roomEmpty: document.getElementById('room-empty'),
     roomForm: document.getElementById('room-form'),
@@ -51,6 +60,10 @@
     roomStatus: document.getElementById('room-status'),
     roomModes: document.getElementById('room-modes'),
     turnPills: document.getElementById('turn-pills'),
+    joinRow: document.getElementById('join-row'),
+    joinPills: document.getElementById('join-pills'),
+    askRow: document.getElementById('ask-row'),
+    askTargets: document.getElementById('ask-targets'),
     tidyButton: document.getElementById('tidy-button'),
     restoreButton: document.getElementById('restore-button')
   };
@@ -63,6 +76,9 @@
     deskTarget: 'pickle',
     roomMode: 'single',
     roomTurns: 4,
+    askTarget: 'muse',
+    joins: { 'agent-room': true, pickle: true, gemini: false },
+    geminiConfigured: null,
     tidy: false,
     activeTab: 'desk',
     deskTimer: null,
@@ -108,6 +124,27 @@
     return Object.keys(store)
       .map(function (key) { return store[key]; })
       .sort(function (a, b) { return (a._order || 0) - (b._order || 0); });
+  }
+
+  // 서버의 source(web/agent-room/pickle/gemini)를 화면 발신자 키로 바꿉니다.
+  function sourceKey(item) {
+    var source = item && item.source;
+    if (source === 'pickle') return 'pickle';
+    if (source === 'gemini') return 'gemini';
+    return 'muse';
+  }
+
+  function speakerLabel(item) {
+    var speaker = SPEAKERS[sourceKey(item)];
+    return speaker.avatar + ' ' + speaker.name;
+  }
+
+  // 제미나이가 답하는 중이면 짧은 간격으로 다시 확인합니다.
+  function pollDelay(store, base) {
+    var waiting = ordered(store).some(function (item) {
+      return item.status === 'pending' && sourceKey(item) === 'gemini';
+    });
+    return waiting ? FAST_POLL_MS : base;
   }
 
   function mergeItems(store, items) {
@@ -255,8 +292,37 @@
     dom.userEmail.textContent = state.session && state.session.email ? state.session.email : '';
     state.activeTab = 'desk';
     syncTabs();
+    loadHealth();
     startDeskPolling();
     syncDesk();
+  }
+
+  // ── 제미나이 설정 상태 ────────────────────────────────────
+  async function loadHealth() {
+    try {
+      var data = await api('/health', { auth: 'none' });
+      state.geminiConfigured = !data || data.gemini_configured !== false;
+    } catch (error) {
+      state.geminiConfigured = null; // 확인하지 못했으면 안내를 띄우지 않는다.
+    }
+    renderGeminiNotice();
+    applyDeskTarget();
+    applyAskTarget();
+    applyJoins();
+  }
+
+  function renderGeminiNotice() {
+    if (!dom.geminiNotice) return;
+    dom.geminiNotice.hidden = state.geminiConfigured !== false;
+  }
+
+  function markGeminiMissing(error) {
+    if (!error || error.status !== 503) return;
+    state.geminiConfigured = false;
+    renderGeminiNotice();
+    applyDeskTarget();
+    applyAskTarget();
+    applyJoins();
   }
 
   function handleUnauthorized() {
@@ -411,7 +477,7 @@
       syncDesk().then(function () {
         if (state.activeTab === 'desk' && state.session) startDeskPolling();
       });
-    }, DESK_POLL_MS);
+    }, pollDelay(state.deskItems, DESK_POLL_MS));
   }
 
   function startRoomPolling() {
@@ -420,7 +486,7 @@
       syncRoom().then(function () {
         if (state.activeTab === 'room' && state.session) startRoomPolling();
       });
-    }, ROOM_POLL_MS);
+    }, pollDelay(state.roomItems, ROOM_POLL_MS));
   }
 
   // ── 동기화 ────────────────────────────────────────────────
@@ -520,10 +586,9 @@
     return ordered(state.deskItems).filter(function (item) {
       return item.status === 'done' && item.reply;
     }).map(function (item) {
-      var isPickle = item.source === 'pickle';
       return {
-        who: isPickle ? '피클AI' : '메타 뮤즈',
-        role: isPickle ? 'pickle' : 'muse',
+        who: SPEAKERS[sourceKey(item)].name,
+        role: sourceKey(item),
         time: formatTime(item.created_at),
         question: item.message || '',
         text: item.reply || ''
@@ -545,7 +610,7 @@
         var speaker = speakerOf(item);
         out.push({
           who: speaker.name,
-          role: item.source === 'pickle' ? 'pickle' : 'muse',
+          role: sourceKey(item),
           time: formatTime(item.replied_at || item.created_at),
           text: item.reply,
           badge: badge
@@ -570,8 +635,8 @@
     var card = el('article', 'desk-card');
     var head = el('div', 'desk-head');
 
-    var target = item.source === 'pickle' ? 'pickle' : 'muse';
-    var who = el('span', 'who who-' + target, target === 'pickle' ? '🐟 피클AI' : '🎼 메타 뮤즈');
+    var target = sourceKey(item);
+    var who = el('span', 'who who-' + target, speakerLabel(item));
     head.appendChild(who);
 
     var isDone = item.status === 'done';
@@ -593,12 +658,12 @@
 
     if (isDone) {
       var bar = exportBar({
-        who: target === 'pickle' ? '피클AI' : '메타 뮤즈',
+        who: SPEAKERS[target].name,
         role: target,
         time: formatTime(item.created_at),
         question: item.message || '',
         text: item.reply || ''
-      }, (target === 'pickle' ? '피클AI' : '메타 뮤즈') + ' 답변', true);
+      }, SPEAKERS[target].name + ' 답변', true);
       if (bar) card.appendChild(bar);
     }
     return card;
@@ -606,7 +671,7 @@
 
   // ── 채팅방 렌더 ───────────────────────────────────────────
   function speakerOf(item) {
-    return item.source === 'pickle' ? SPEAKERS.pickle : SPEAKERS.muse;
+    return SPEAKERS[sourceKey(item)];
   }
 
   function displayTopic(item) {
@@ -682,7 +747,7 @@
     col.appendChild(el('div', 'time', formatTime(item.replied_at || item.created_at)));
     var bar = exportBar({
       who: speaker.name,
-      role: item.source === 'pickle' ? 'pickle' : 'muse',
+      role: sourceKey(item),
       time: formatTime(item.replied_at || item.created_at),
       text: item.reply || '',
       badge: badgeText || ''
@@ -746,7 +811,8 @@
           message: text,
           meeting_turns: 1,
           channel: 'desk',
-          source: state.deskTarget === 'pickle' ? 'pickle' : 'web'
+          source: state.deskTarget === 'gemini' ? 'gemini'
+            : (state.deskTarget === 'pickle' ? 'pickle' : 'web')
         }
       });
       if (data.item) {
@@ -767,6 +833,7 @@
       }
     } catch (error) {
       if (error.status !== 401) setStatus(dom.deskStatus, error.message, true);
+      markGeminiMissing(error);
     } finally {
       state.sending = false;
       dom.deskSend.disabled = false;
@@ -787,7 +854,11 @@
       channel: 'room',
       meeting_turns: isMeeting ? state.roomTurns : 1
     };
-    if (!isMeeting) payload.source = 'web';
+    if (isMeeting) {
+      payload.participants = meetingParticipants();
+    } else {
+      payload.source = state.askTarget === 'gemini' ? 'gemini' : 'web';
+    }
 
     state.sending = true;
     dom.roomSend.disabled = true;
@@ -810,6 +881,7 @@
       }
     } catch (error) {
       if (error.status !== 401) setStatus(dom.roomStatus, error.message, true);
+      markGeminiMissing(error);
     } finally {
       state.sending = false;
       dom.roomSend.disabled = false;
@@ -817,13 +889,52 @@
   }
 
   // ── 입력 환경설정 ─────────────────────────────────────────
+  function meetingParticipants() {
+    return JOIN_ORDER.filter(function (key) { return !!state.joins[key]; });
+  }
+
   function applyRoomMode() {
     var isMeeting = state.roomMode === 'meeting';
     Array.prototype.slice.call(dom.roomModes.querySelectorAll('.mode')).forEach(function (button) {
       button.classList.toggle('is-active', button.getAttribute('data-mode') === state.roomMode);
     });
     dom.turnPills.hidden = !isMeeting;
-    dom.roomInput.placeholder = PLACEHOLDERS[isMeeting ? 'meeting' : 'single'];
+    dom.joinRow.hidden = !isMeeting;
+    dom.askRow.hidden = isMeeting;
+    applyRoomPlaceholder();
+  }
+
+  function applyRoomPlaceholder() {
+    if (state.roomMode === 'meeting') {
+      dom.roomInput.placeholder = PLACEHOLDERS.meeting;
+    } else {
+      dom.roomInput.placeholder = state.askTarget === 'gemini'
+        ? PLACEHOLDERS.geminiSingle
+        : PLACEHOLDERS.single;
+    }
+  }
+
+  function geminiOff(button, isGemini) {
+    var off = isGemini && state.geminiConfigured === false;
+    button.classList.toggle('is-off', off);
+    button.title = off ? 'Gemini API 키가 아직 설정되지 않았어요 (Render 환경변수 GEMINI_API_KEY)' : '';
+  }
+
+  function applyJoins() {
+    Array.prototype.slice.call(dom.joinPills.querySelectorAll('.join')).forEach(function (button) {
+      var key = button.getAttribute('data-join');
+      button.classList.toggle('is-active', !!state.joins[key]);
+      geminiOff(button, key === 'gemini');
+    });
+  }
+
+  function applyAskTarget() {
+    Array.prototype.slice.call(dom.askTargets.querySelectorAll('.ask')).forEach(function (button) {
+      var key = button.getAttribute('data-ask');
+      button.classList.toggle('is-active', key === state.askTarget);
+      geminiOff(button, key === 'gemini');
+    });
+    applyRoomPlaceholder();
   }
 
   function applyTurnPills() {
@@ -834,7 +945,9 @@
 
   function applyDeskTarget() {
     Array.prototype.slice.call(dom.deskTargets.querySelectorAll('.target')).forEach(function (button) {
-      button.classList.toggle('is-active', button.getAttribute('data-target') === state.deskTarget);
+      var key = button.getAttribute('data-target');
+      button.classList.toggle('is-active', key === state.deskTarget);
+      geminiOff(button, key === 'gemini');
     });
     dom.deskInput.placeholder = DESK_PLACEHOLDERS[state.deskTarget] || DESK_PLACEHOLDERS.pickle;
   }
@@ -852,6 +965,30 @@
       if (!button) return;
       state.deskTarget = button.getAttribute('data-target');
       applyDeskTarget();
+    });
+
+    dom.joinPills.addEventListener('click', function (event) {
+      var button = event.target.closest('.join');
+      if (!button) return;
+      var key = button.getAttribute('data-join');
+      if (!key || !Object.prototype.hasOwnProperty.call(state.joins, key)) return;
+      var next = !state.joins[key];
+      if (!next && meetingParticipants().length <= 2) {
+        setStatus(dom.roomStatus, '회의는 2명 이상이어야 해요', true);
+        return;
+      }
+      state.joins[key] = next;
+      writePref(JOIN_KEY, meetingParticipants().join(','));
+      applyJoins();
+    });
+
+    dom.askTargets.addEventListener('click', function (event) {
+      var button = event.target.closest('.ask');
+      if (!button) return;
+      state.askTarget = button.getAttribute('data-ask') === 'gemini' ? 'gemini' : 'muse';
+      writePref(ASK_KEY, state.askTarget);
+      applyAskTarget();
+      dom.roomInput.focus();
     });
 
     dom.roomModes.addEventListener('click', function (event) {
@@ -901,6 +1038,7 @@
       if (document.visibilityState !== 'visible' || !state.session) return;
       if (state.activeTab === 'desk') syncDesk();
       else syncRoom();
+      loadHealth();
     });
   }
 
@@ -933,10 +1071,24 @@
     state.roomMode = readPref(MODE_KEY, 'single') === 'meeting' ? 'meeting' : 'single';
     var storedTurns = Number(readPref(TURNS_KEY, '4'));
     state.roomTurns = [4, 6, 8].indexOf(storedTurns) >= 0 ? storedTurns : 4;
+    state.askTarget = readPref(ASK_KEY, 'muse') === 'gemini' ? 'gemini' : 'muse';
+    var storedJoins = String(readPref(JOIN_KEY, '') || '');
+    if (storedJoins) {
+      var picked = storedJoins.split(',');
+      state.joins = { 'agent-room': false, pickle: false, gemini: false };
+      JOIN_ORDER.forEach(function (key) {
+        if (picked.indexOf(key) >= 0) state.joins[key] = true;
+      });
+      if (meetingParticipants().length < 2) {
+        state.joins = { 'agent-room': true, pickle: true, gemini: false };
+      }
+    }
     writePref(TURNS_KEY, String(state.roomTurns));
     applyRoomMode();
     applyTurnPills();
     applyDeskTarget();
+    applyJoins();
+    applyAskTarget();
 
     var session = readSession();
     if (session) {

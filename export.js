@@ -70,6 +70,7 @@
     'border:1px solid #d6d9df;background:#f4f5f7;color:#333}',
     '.oe-item-who.is-pickle{background:#eefaf3;border-color:#c8e9d9;color:#1d7a58}',
     '.oe-item-who.is-muse{background:#f2edfd;border-color:#dbd0f7;color:#5e42b0}',
+    '.oe-item-who.is-gemini{background:#e9f4ff;border-color:#c2def7;color:#1f6fb2}',
     '.oe-item-who.is-me{background:#fff9d6;border-color:#f0e3a0;color:#6a5b12}',
     '.oe-item-badge{font-size:9.5px;font-weight:700;color:#6b7079;border:1px solid #e0e2e7;border-radius:999px;padding:1px 7px}',
     '.oe-item-time{margin-left:auto;font-size:10px;color:#8a8f99}',
@@ -139,6 +140,7 @@
     '.oe-item-who{font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;border:1px solid #d6d9df;background:#f4f5f7;color:#333}',
     '.oe-item-who.is-pickle{background:#eefaf3;border-color:#c8e9d9;color:#1d7a58}',
     '.oe-item-who.is-muse{background:#f2edfd;border-color:#dbd0f7;color:#5e42b0}',
+    '.oe-item-who.is-gemini{background:#e9f4ff;border-color:#c2def7;color:#1f6fb2}',
     '.oe-item-who.is-me{background:#fff9d6;border-color:#f0e3a0;color:#6a5b12}',
     '.oe-item-badge{font-size:9.5px;font-weight:700;color:#6b7079;border:1px solid #e0e2e7;border-radius:999px;padding:1px 7px}',
     '.oe-item-time{margin-left:auto;font-size:10px;color:#8a8f99}',
@@ -403,7 +405,7 @@
         lines.push(entryMarkdown(entry, entries.length > 1 ? index + 1 : 0));
       });
     }
-    lines.push('---', '', 'AI 비서실 · 피클 + 메타 뮤즈');
+    lines.push('---', '', 'AI 비서실 · 피클 + 메타 뮤즈 + 제미나이');
     return lines.join('\n').replace(/\n{4,}/g, '\n\n\n').trim() + '\n';
   }
 

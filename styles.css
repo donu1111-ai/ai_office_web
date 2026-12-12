@@ -15,6 +15,9 @@
   --muse: #f1ecfc;
   --muse-line: #d6c9f6;
   --muse-accent: #7d5fd0;
+  --gemini: #e9f4ff;
+  --gemini-line: #c2def7;
+  --gemini-accent: #1f6fb2;
   --blue: #2f6fed;
   --danger: #d94747;
   --radius: 16px;
@@ -205,6 +208,26 @@ body {
 .ghost-button:hover { background: var(--page); }
 .ghost-button:active { transform: translateY(1px); }
 
+/** 키 미설정 안내(제미나이) */
+.gemini-notice {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 8px 14px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #8a5a12;
+  background: #fff8e6;
+  border-bottom: 1px solid #f1e0b8;
+}
+.gemini-notice code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background: #fff;
+  border: 1px solid #efe0bf;
+  border-radius: 5px;
+  padding: 0 4px;
+}
+
 /* ── 탭 ─────────────────────────────────────────────────── */
 .tabs {
   flex: 0 0 auto;
@@ -313,6 +336,8 @@ body {
   border-color: var(--text);
   color: var(--white);
 }
+/* 제미나이 키가 아직 없을 때만 살짝 흐리게 (눌러서 안내를 받을 수 있다) */
+.pill.is-off { border-style: dashed; opacity: .62; }
 
 .turn-group { margin-left: auto; }
 .turn-group .pill { padding: 6px 10px; }
@@ -402,6 +427,7 @@ textarea:focus { border-color: #b9c0cc; background: var(--white); }
 }
 .who-pickle { background: var(--pickle); border-color: var(--pickle-line); color: var(--pickle-accent); }
 .who-muse { background: var(--muse); border-color: var(--muse-line); color: var(--muse-accent); }
+.who-gemini { background: var(--gemini); border-color: var(--gemini-line); color: var(--gemini-accent); }
 
 .badge {
   font-size: 10.5px;
@@ -465,6 +491,7 @@ textarea:focus { border-color: #b9c0cc; background: var(--white); }
 }
 .avatar.pickle { background: var(--pickle); border-color: var(--pickle-line); }
 .avatar.muse { background: var(--muse); border-color: var(--muse-line); }
+.avatar.gemini { background: var(--gemini); border-color: var(--gemini-line); }
 .avatar.me { background: var(--me); border-color: var(--me-line); }
 
 .col {
@@ -525,6 +552,13 @@ textarea:focus { border-color: #b9c0cc; background: var(--white); }
   background: var(--muse);
   border-color: var(--muse-line);
   color: #26183f;
+  border-top-left-radius: 6px;
+}
+
+.bubble.gemini {
+  background: var(--gemini);
+  border-color: var(--gemini-line);
+  color: #10324e;
   border-top-left-radius: 6px;
 }
 
