@@ -91,6 +91,12 @@
     return suffix + ' ' + display + ':' + minutes;
   }
 
+  // 내보내기 버튼(복사·.md·PDF). export.js 가 없으면 앱은 그대로 동작한다.
+  function exportBar(entry, title, end) {
+    if (!window.OfficeExport) return null;
+    return window.OfficeExport.messageBar({ entry: entry, title: title, end: !!end });
+  }
+
   function formatClock(date) {
     if (!date) return '';
     return String(date.getHours()).padStart(2, '0') + ':' +
@@ -509,6 +515,46 @@
     }
   }
 
+  // 화면 전체 내보내기용 — 답변이 끝난 지시만, 보낸 순서대로.
+  function deskEntries() {
+    return ordered(state.deskItems).filter(function (item) {
+      return item.status === 'done' && item.reply;
+    }).map(function (item) {
+      var isPickle = item.source === 'pickle';
+      return {
+        who: isPickle ? '피클AI' : '메타 뮤즈',
+        role: isPickle ? 'pickle' : 'muse',
+        time: formatTime(item.created_at),
+        question: item.message || '',
+        text: item.reply || ''
+      };
+    });
+  }
+
+  // 화면 전체 내보내기용 — 내가 보낸 말과 답변을 시간 순서대로(중계 줄은 뺀다).
+  function roomEntries() {
+    var out = [];
+    ordered(state.roomItems).forEach(function (item) {
+      var maxTurns = item.max_turns || 1;
+      var turn = item.turn_index || 0;
+      var badge = maxTurns > 1 ? '회의 ' + Math.max(1, turn) + '/' + maxTurns : '';
+      if (!item.relay && turn <= 1 && item.message) {
+        out.push({ who: '나', role: 'me', time: formatTime(item.created_at), text: displayTopic(item) });
+      }
+      if (item.status === 'done' && item.reply) {
+        var speaker = speakerOf(item);
+        out.push({
+          who: speaker.name,
+          role: item.source === 'pickle' ? 'pickle' : 'muse',
+          time: formatTime(item.replied_at || item.created_at),
+          text: item.reply,
+          badge: badge
+        });
+      }
+    });
+    return out;
+  }
+
   // ── 비서실 지시 렌더 ──────────────────────────────────────
   function renderDesk() {
     var items = ordered(state.deskItems).reverse();
@@ -517,6 +563,7 @@
     items.forEach(function (item) {
       dom.deskList.appendChild(deskCard(item));
     });
+    if (dom.deskExport) dom.deskExport.refresh();
   }
 
   function deskCard(item) {
@@ -543,6 +590,17 @@
       answer.textContent = '답변을 기다리고 있어요…';
     }
     card.appendChild(answer);
+
+    if (isDone) {
+      var bar = exportBar({
+        who: target === 'pickle' ? '피클AI' : '메타 뮤즈',
+        role: target,
+        time: formatTime(item.created_at),
+        question: item.message || '',
+        text: item.reply || ''
+      }, (target === 'pickle' ? '피클AI' : '메타 뮤즈') + ' 답변', true);
+      if (bar) card.appendChild(bar);
+    }
     return card;
   }
 
@@ -591,6 +649,7 @@
 
     updateRoomStatus();
     updateTidyButtons();
+    if (dom.roomExport) dom.roomExport.refresh();
     if (forceScroll || atBottom) {
       list.scrollTop = list.scrollHeight;
     }
@@ -621,6 +680,14 @@
     col.appendChild(meta);
     col.appendChild(el('div', 'bubble ' + speaker.cls, item.reply || ''));
     col.appendChild(el('div', 'time', formatTime(item.replied_at || item.created_at)));
+    var bar = exportBar({
+      who: speaker.name,
+      role: item.source === 'pickle' ? 'pickle' : 'muse',
+      time: formatTime(item.replied_at || item.created_at),
+      text: item.reply || '',
+      badge: badgeText || ''
+    }, speaker.name + ' 답변');
+    if (bar) col.appendChild(bar);
     row.appendChild(col);
     return row;
   }
@@ -837,9 +904,32 @@
     });
   }
 
+  // ── 화면 전체 내보내기 바 ────────────────────────────────
+  function setupExport() {
+    if (!window.OfficeExport) return;
+    var deskBar = window.OfficeExport.panelBar({
+      title: '비서실 지시',
+      kicker: '비서실 지시',
+      slug: 'AI비서실-비서실지시',
+      getEntries: deskEntries
+    });
+    if (dom.tabDesk) dom.tabDesk.insertBefore(deskBar.el, dom.tabDesk.firstChild);
+    dom.deskExport = deskBar;
+
+    var roomBar = window.OfficeExport.panelBar({
+      title: '에이전트 채팅방',
+      kicker: '에이전트 채팅방',
+      slug: 'AI비서실-에이전트채팅방',
+      getEntries: roomEntries
+    });
+    if (dom.tabRoom) dom.tabRoom.insertBefore(roomBar.el, dom.tabRoom.firstChild);
+    dom.roomExport = roomBar;
+  }
+
   // ── 시작 ──────────────────────────────────────────────────
   function init() {
     bindEvents();
+    setupExport();
     state.roomMode = readPref(MODE_KEY, 'single') === 'meeting' ? 'meeting' : 'single';
     var storedTurns = Number(readPref(TURNS_KEY, '4'));
     state.roomTurns = [4, 6, 8].indexOf(storedTurns) >= 0 ? storedTurns : 4;
