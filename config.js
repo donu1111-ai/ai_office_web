@@ -6,7 +6,7 @@
 window.AI_OFFICE_CONFIG = {
   // 1) Google OAuth 웹 애플리케이션 클라이언트 ID
   //    예: "1234567890-abc123.apps.googleusercontent.com"
-  GOOGLE_CLIENT_ID: "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+  GOOGLE_CLIENT_ID: "529673613767-4m691ta12bu0t8kn2kd7vjkki84r534c.apps.googleusercontent.com",
 
   // 2) Render에 배포한 relay 서버 주소 (끝에 / 없이)
   //    예: "https://ai-office-reply.onrender.com"
