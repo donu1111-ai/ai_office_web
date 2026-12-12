@@ -80,11 +80,31 @@
     '.oe-item-body{margin:0;font-size:10.5pt;line-height:1.68;color:#111;white-space:pre-wrap;word-break:break-word}',
     '.oe-empty{margin:0;padding:18px 0;font-size:11pt;color:#8a8f99}',
     'body.oe-lock{overflow:hidden!important}',
+    '.oe-sheet{position:fixed;inset:0;z-index:85;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,16,20,.5)}',
+    '.oe-sheet-card{width:100%;max-width:480px;max-height:84dvh;display:flex;flex-direction:column;gap:9px;',
+    'background:#fffdf8;color:#1e2027;border-radius:18px 18px 0 0;padding:16px 14px calc(14px + env(safe-area-inset-bottom));',
+    'box-shadow:0 -12px 40px rgba(0,0,0,.3);font-family:inherit}',
+    '.oe-sheet-title{margin:0;font-size:14px;font-weight:800;letter-spacing:-.01em}',
+    '.oe-sheet-hint{margin:0;font-size:11.5px;line-height:1.5;color:#6b7079}',
+    '.oe-sheet-text{flex:1 1 auto;width:100%;min-height:132px;max-height:46dvh;resize:none;',
+    'font-family:inherit;font-size:12.5px;line-height:1.6;color:#1e2027;background:#f5f6f8;',
+    'border:1px solid #d9dce3;border-radius:10px;padding:10px;-webkit-user-select:text;user-select:text}',
+    '.oe-sheet-actions{display:flex;justify-content:flex-end;gap:8px}',
+    '.oe-sheet-btn{font-family:inherit;font-size:12.5px;font-weight:800;color:#2a2e35;background:#fff;',
+    'border:1px solid #d0d4dc;border-radius:999px;padding:9px 15px;min-height:38px;cursor:pointer}',
+    '.oe-sheet-btn.is-primary{background:#17181c;border-color:#17181c;color:#fff}',
+    '@media (prefers-color-scheme:dark){',
+    '.oe-sheet-card{background:#1d1f25;color:#f2efe6}',
+    '.oe-sheet-text{background:#23262d;color:#f2efe6;border-color:#3b3f49}',
+    '.oe-sheet-btn{background:#23262d;color:#f2efe6;border-color:#3b3f49}',
+    '.oe-sheet-btn.is-primary{background:#f2efe6;border-color:#f2efe6;color:#1d1f25}',
+    '.oe-sheet-hint{color:#8b877b}',
+    '}',
     '@media print{',
     'html,body{height:auto!important;min-height:0!important;overflow:visible!important;background:#fff!important}',
     'body>*:not(.oe-print){display:none!important}',
     '.oe-print{position:static!important;inset:auto!important;display:block!important;background:#fff!important;color:#000!important}',
-    '.oe-print-bar,.oe-toast{display:none!important}',
+    '.oe-print-bar,.oe-toast,.oe-sheet{display:none!important}',
     '.oe-print-scroll{display:block!important;overflow:visible!important;padding:0!important}',
     '.oe-page{max-width:none!important;width:auto!important;margin:0!important;padding:0!important;',
     'border:0!important;border-radius:0!important;box-shadow:none!important;background:#fff!important;color:#000!important}',
@@ -248,6 +268,69 @@
     });
   }
 
+  /* ── 복사가 막힌 화면(앱 WebView 등)을 위한 선택 시트 ───── */
+  var sheetEl = null;
+
+  function closeCopySheet() {
+    if (!sheetEl) return;
+    try { document.body.removeChild(sheetEl); } catch (error) { /* 무시 */ }
+    sheetEl = null;
+    if (!overlayEl) document.body.classList.remove('oe-lock');
+  }
+
+  function openCopySheet(text, label) {
+    ensureStyle();
+    closeCopySheet();
+    var overlay = el('div', 'oe-sheet');
+    var card = el('div', 'oe-sheet-card');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.appendChild(el('h2', 'oe-sheet-title', label || '복사할 내용'));
+    card.appendChild(el('p', 'oe-sheet-hint', '자동 복사가 막혀 있어요. [전체 선택]을 누른 뒤 내용을 길게 눌러 [복사]를 선택해 주세요.'));
+
+    var area = document.createElement('textarea');
+    area.className = 'oe-sheet-text';
+    area.readOnly = true;
+    area.spellcheck = false;
+    area.value = text;
+    card.appendChild(area);
+
+    var actions = el('div', 'oe-sheet-actions');
+    function selectAll() {
+      try {
+        area.focus();
+        area.select();
+        area.setSelectionRange(0, area.value.length);
+      } catch (error) { /* 무시 */ }
+      // 선택 후 브라우저가 끝으로 스크롤하므로, 첫 줄이 보이게 되돌린다.
+      setTimeout(function () { try { area.scrollTop = 0; } catch (error) { /* 무시 */ } }, 40);
+    }
+
+    var selectButton = el('button', 'oe-sheet-btn', '전체 선택');
+    selectButton.type = 'button';
+    selectButton.addEventListener('click', selectAll);
+    var closeButton = el('button', 'oe-sheet-btn is-primary', '닫기');
+    closeButton.type = 'button';
+    closeButton.addEventListener('click', closeCopySheet);
+    actions.appendChild(selectButton);
+    actions.appendChild(closeButton);
+    card.appendChild(actions);
+
+    overlay.appendChild(card);
+    overlay.addEventListener('click', function (event) { if (event.target === overlay) closeCopySheet(); });
+    document.body.appendChild(overlay);
+    document.body.classList.add('oe-lock');
+    sheetEl = overlay;
+    setTimeout(selectAll, 80);
+  }
+
+  function copyOrSheet(text, label, okMessage) {
+    copyText(text).then(function (ok) {
+      if (ok) { toast(okMessage || '복사됐습니다'); return; }
+      openCopySheet(text, label);
+    });
+  }
+
   /* ── 파일 저장 (아이폰에서는 공유 시트가 열립니다) ───────── */
   function saveText(filename, text, mime) {
     try {
@@ -400,7 +483,9 @@
     if (escBound) return;
     escBound = true;
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && overlayEl) closeDocument();
+      if (event.key !== 'Escape') return;
+      if (sheetEl) { closeCopySheet(); return; }
+      if (overlayEl) closeDocument();
     });
   }
 
@@ -439,9 +524,7 @@
 
     var copyButton = makeButton('📋 복사', '이 답변 전체를 복사');
     copyButton.addEventListener('click', function () {
-      copyText(entry.text || '').then(function (ok) {
-        toast(ok ? '복사됐습니다' : '복사하지 못했어요. .md로 저장해 보세요.', ok ? '' : 'error');
-      });
+      copyOrSheet(entry.text || '', '복사할 답변');
     });
 
     var mdButton = makeButton('📄 .md', '이 답변을 마크다운 파일로 저장');
@@ -514,10 +597,8 @@
     copyButton.addEventListener('click', function () {
       var list = entriesNow();
       if (!list.length) { toast('내보낼 내용이 없어요', 'error'); return; }
-      var text = buildMarkdown(meta());
-      copyText(text).then(function (ok) {
-        toast(ok ? '전체 ' + list.length + '건을 복사했어요' : '복사하지 못했어요. .md로 저장해 보세요.', ok ? '' : 'error');
-      });
+      copyOrSheet(buildMarkdown(meta()), '전체 복사 (' + list.length + '건)',
+        '전체 ' + list.length + '건을 복사했어요');
     });
 
     var mdButton = makeButton('📄 .md', title + ' 전체를 마크다운 파일로 저장');
