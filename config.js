@@ -10,5 +10,5 @@ window.AI_OFFICE_CONFIG = {
 
   // 2) Render에 배포한 relay 서버 주소 (끝에 / 없이)
   //    예: "https://ai-office-reply.onrender.com"
-  RELAY_BASE_URL: "https://YOUR_RENDER_SERVICE.onrender.com"
+  RELAY_BASE_URL: "https://ai-office-reply.onrender.com"
 };
