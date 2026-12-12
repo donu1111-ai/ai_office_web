@@ -230,41 +230,63 @@
     toastTimer = setTimeout(function () { node.classList.remove('is-show'); }, 2400);
   }
 
-  /* ── 클립보드 ──────────────────────────────────────────── */
+  /* ── 클립보드 ────────────────────────────────────────────
+     1) 동기 execCommand — 사용자가 누른 탭 안에서 바로 실행되어야 성공률이 높다
+     2) navigator.clipboard — https 웹 브라우저에서 확실
+     3) 둘 다 막히면(앱 WebView) 선택 시트로 원문을 보여 준다 */
   function legacyCopy(text) {
+    var scrollX = window.pageXOffset || 0;
+    var scrollY = window.pageYOffset || 0;
+    var area = null;
     try {
-      var area = document.createElement('textarea');
+      area = document.createElement('textarea');
       area.value = text;
       area.setAttribute('readonly', 'readonly');
+      // 화면 밖으로 밀지 않고(포커스로 스크롤이 튀는 것 방지) 투명하게 덮어 둔다.
       area.style.position = 'fixed';
       area.style.top = '0';
-      area.style.left = '-9999px';
+      area.style.left = '0';
+      area.style.width = '1px';
+      area.style.height = '1px';
+      area.style.padding = '0';
+      area.style.border = '0';
       area.style.opacity = '0';
+      area.style.zIndex = '-1';
       document.body.appendChild(area);
-      area.focus();
+      try { area.focus({ preventScroll: true }); } catch (error) { area.focus(); }
       area.select();
       try { area.setSelectionRange(0, area.value.length); } catch (error) { /* 무시 */ }
       var ok = false;
       try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
-      document.body.removeChild(area);
       return !!ok;
     } catch (error) {
       return false;
+    } finally {
+      if (area && area.parentNode) {
+        try { area.parentNode.removeChild(area); } catch (error) { /* 무시 */ }
+      }
+      if (window.pageXOffset !== scrollX || window.pageYOffset !== scrollY) {
+        try { window.scrollTo(scrollX, scrollY); } catch (error) { /* 무시 */ }
+      }
     }
   }
 
   function copyText(text) {
     var value = String(text === undefined || text === null ? '' : text);
     return new Promise(function (resolve) {
+      if (legacyCopy(value)) {
+        resolve(true);
+        return;
+      }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(value).then(function () {
           resolve(true);
         }, function () {
-          resolve(legacyCopy(value));
+          resolve(false);
         });
         return;
       }
-      resolve(legacyCopy(value));
+      resolve(false);
     });
   }
 
