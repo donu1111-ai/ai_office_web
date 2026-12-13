@@ -145,10 +145,10 @@
 
   // 제미나이가 답하는 중이면 짧은 간격으로 다시 확인합니다.
   function pollDelay(store, base) {
-    var waiting = ordered(store).some(function (item) {
-      return item.status === 'pending' && sourceKey(item) === 'gemini';
+    var waitingNow = ordered(store).some(function (item) {
+      return waiting(item) && sourceKey(item) === 'gemini';
     });
-    return waiting ? FAST_POLL_MS : base;
+    return waitingNow ? FAST_POLL_MS : base;
   }
 
   function mergeItems(store, items, channel) {
@@ -338,6 +338,14 @@
   function timeOf(item) {
     var ms = item && item.created_at ? Date.parse(item.created_at) : NaN;
     return isNaN(ms) ? 0 : ms;
+  }
+
+  // 기기에 남은 '대기 중' 기록이 너무 오래됐으면 아직 기다리는 중으로 치지 않습니다
+  // (서버가 비워져 답이 오지 않을 항목이 상태·폴링을 계속 대기로 묶어 두는 것을 막음).
+  function waiting(item) {
+    if (!item || item.status !== 'pending') return false;
+    var created = timeOf(item);
+    return !created || Date.now() - created < 30 * 60 * 1000;
   }
 
   function withoutOrder(item) {
@@ -677,9 +685,7 @@
   }
 
   function updateDeskStatus() {
-    var pending = ordered(state.deskItems).filter(function (item) {
-      return item.status === 'pending';
-    }).length;
+    var pending = ordered(state.deskItems).filter(waiting).length;
     dom.deskStatus.classList.remove('is-error');
     if (pending > 0) {
       dom.deskStatus.textContent = '답변을 기다리고 있어요 · 25초마다 확인해요';
@@ -693,7 +699,7 @@
 
   function updateRoomStatus() {
     var items = ordered(state.roomItems);
-    var pending = items.filter(function (item) { return item.status === 'pending'; });
+    var pending = items.filter(waiting);
     dom.roomStatus.classList.remove('is-error');
     if (pending.length) {
       var latest = pending[pending.length - 1];
