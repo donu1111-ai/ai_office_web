@@ -15,6 +15,8 @@
   var DESK_POLL_MS = 25000;
   var ROOM_POLL_MS = 28000;
   var FAST_POLL_MS = 4000;
+  var CACHE_KEYS = { desk: 'ai_office_feed_cache_desk_v1', room: 'ai_office_feed_cache_room_v1' };
+  var CACHE_LIMIT = 200;
   var MEETING_HEADER = /^\s*\[자동 회의\s*\d+\s*\/\s*\d+\]\s*주제\s*:\s*/;
   var PLACEHOLDERS = {
     single: '메타 뮤즈에게 한 번만 물어볼 내용을 적어 주세요',
@@ -65,7 +67,8 @@
     askRow: document.getElementById('ask-row'),
     askTargets: document.getElementById('ask-targets'),
     tidyButton: document.getElementById('tidy-button'),
-    restoreButton: document.getElementById('restore-button')
+    restoreButton: document.getElementById('restore-button'),
+    clearCache: document.getElementById('clear-cache')
   };
 
   var state = {
@@ -86,6 +89,7 @@
     sending: false,
     signingIn: false,
     lastSync: { desk: null, room: null },
+    serverSeen: { desk: [], room: [] },
     loggingOut: false
   };
 
@@ -147,19 +151,25 @@
     return waiting ? FAST_POLL_MS : base;
   }
 
-  function mergeItems(store, items) {
+  function mergeItems(store, items, channel) {
+    var changed = false;
     (items || []).forEach(function (item) {
       if (!item || !item.id) return;
-      var order = store[item.id] && store[item.id]._order ? store[item.id]._order : ++state.order;
-      item._order = order;
-      store[item.id] = item;
+      var prev = store[item.id];
+      var order = prev && prev._order ? prev._order : ++state.order;
+      var next = Object.assign({}, item, { _order: order });
+      if (!prev || JSON.stringify(withoutOrder(prev)) !== JSON.stringify(withoutOrder(next))) changed = true;
+      store[item.id] = next;
     });
     var keys = Object.keys(store);
-    if (keys.length > 160) {
-      ordered(store).slice(0, keys.length - 160).forEach(function (item) {
+    if (keys.length > CACHE_LIMIT) {
+      ordered(store).slice(0, keys.length - CACHE_LIMIT).forEach(function (item) {
         delete store[item.id];
+        changed = true;
       });
     }
+    if (channel && changed) persist(channel, store);
+    return changed;
   }
 
   function clearPanel(node, keep) {
@@ -276,6 +286,84 @@
     try { sessionStorage.setItem(key, value); } catch (error) { /* 무시 */ }
   }
 
+  // ── 기기 저장(대화 기록) ──────────────────────────────────
+  // 서버(Render 무료)가 재배포·슬립으로 기록을 잃어도 이 브라우저에 남은 기록을
+  // 먼저 보여 주고, 서버 응답과 id 기준으로 합칩니다.
+  function validItem(item) {
+    return !!item && typeof item === 'object' && !!item.id;
+  }
+
+  function cacheKey(channel) {
+    return channel === 'room' ? CACHE_KEYS.room : CACHE_KEYS.desk;
+  }
+
+  function readCache(channel) {
+    try {
+      var raw = localStorage.getItem(cacheKey(channel));
+      if (!raw) return [];
+      var parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(validItem).slice(-CACHE_LIMIT);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function writeCache(channel, items) {
+    var key = cacheKey(channel);
+    if (!items.length) {
+      try { localStorage.removeItem(key); } catch (error) { /* 무시 */ }
+      return true;
+    }
+    var list = items;
+    for (var attempt = 0; attempt < 10; attempt++) {
+      try {
+        localStorage.setItem(key, JSON.stringify(list));
+        return true;
+      } catch (error) {
+        // 저장 공간이 모자라면 오래된 쪽부터 절반씩 덜어 다시 시도합니다.
+        if (list.length <= 1) return false;
+        list = list.slice(Math.floor(list.length / 2));
+      }
+    }
+    return false;
+  }
+
+  function dropCache() {
+    Object.keys(CACHE_KEYS).forEach(function (channel) {
+      try { localStorage.removeItem(CACHE_KEYS[channel]); } catch (error) { /* 무시 */ }
+    });
+  }
+
+  function timeOf(item) {
+    var ms = item && item.created_at ? Date.parse(item.created_at) : NaN;
+    return isNaN(ms) ? 0 : ms;
+  }
+
+  function withoutOrder(item) {
+    var copy = Object.assign({}, item);
+    delete copy._order;
+    return copy;
+  }
+
+  function persist(channel, store) {
+    writeCache(channel, ordered(store).map(withoutOrder));
+  }
+
+  // 저장된 기록을 서버 응답 전에 먼저 화면 상태에 올립니다.
+  function hydrate(channel) {
+    var store = channel === 'room' ? state.roomItems : state.deskItems;
+    if (Object.keys(store).length) return;
+    var cached = readCache(channel);
+    if (!cached.length) return;
+    cached.sort(function (a, b) { return timeOf(a) - timeOf(b); });
+    cached.forEach(function (item) {
+      var copy = Object.assign({}, item);
+      copy._order = ++state.order;
+      store[copy.id] = copy;
+    });
+  }
+
   // ── 화면 전환 ──────────────────────────────────────────────
   function showLogin(message) {
     stopPolling();
@@ -292,6 +380,11 @@
     dom.userEmail.textContent = state.session && state.session.email ? state.session.email : '';
     state.activeTab = 'desk';
     syncTabs();
+    // 서버 응답을 기다리는 동안 기기에 저장된 기록부터 보여 줍니다.
+    hydrate('desk');
+    hydrate('room');
+    renderDesk();
+    renderRoom(false);
     loadHealth();
     startDeskPolling();
     syncDesk();
@@ -426,12 +519,44 @@
     clearSession();
     state.deskItems = {};
     state.roomItems = {};
+    state.serverSeen = { desk: [], room: [] };
     showLogin('');
     try {
       if (window.google && window.google.accounts && window.google.accounts.id) {
         window.google.accounts.id.disableAutoSelect();
       }
     } catch (error) { /* 무시 */ }
+  }
+
+  // ── 기기 기록 지우기(두 번 클릭 확인) ─────────────────────
+  var clearTimer = null;
+
+  function resetClearCache() {
+    clearTimeout(clearTimer);
+    clearTimer = null;
+    if (!dom.clearCache) return;
+    dom.clearCache.textContent = '기록 지우기';
+    dom.clearCache.classList.remove('is-armed');
+  }
+
+  function tapClearCache() {
+    if (!dom.clearCache) return;
+    if (!clearTimer) {
+      dom.clearCache.textContent = '정말 지울까요?';
+      dom.clearCache.classList.add('is-armed');
+      clearTimer = setTimeout(resetClearCache, 5000);
+      return;
+    }
+    resetClearCache();
+    dropCache();
+    // 이 기기에만 저장된 기록을 지우고, 서버가 준 항목만 남깁니다.
+    ['desk', 'room'].forEach(function (channel) {
+      var store = channel === 'room' ? state.roomItems : state.deskItems;
+      Object.keys(store).forEach(function (id) { delete store[id]; });
+      mergeItems(store, state.serverSeen[channel], null);
+    });
+    renderDesk();
+    renderRoom(false);
   }
 
   // ── 탭 ────────────────────────────────────────────────────
@@ -496,10 +621,11 @@
       var data = await api('/api/agent-chat/feed', {
         query: { channel: 'desk', limit: 150 }
       });
-      mergeItems(state.deskItems, data.items);
+      mergeItems(state.deskItems, data.items, 'desk');
+      state.serverSeen.desk = (data.items || []).filter(validItem).map(withoutOrder);
       state.lastSync.desk = new Date();
       renderDesk();
-      ackDisplayed(state.deskItems);
+      ackDisplayed(state.deskItems, 'desk');
       setStatus(dom.deskStatus, '', false);
     } catch (error) {
       if (error.status !== 401) setStatus(dom.deskStatus, error.message, true);
@@ -513,10 +639,11 @@
       var data = await api('/api/agent-chat/feed', {
         query: { channel: 'room', limit: 150 }
       });
-      mergeItems(state.roomItems, data.items);
+      mergeItems(state.roomItems, data.items, 'room');
+      state.serverSeen.room = (data.items || []).filter(validItem).map(withoutOrder);
       state.lastSync.room = new Date();
       renderRoom(forceScroll);
-      ackDisplayed(state.roomItems);
+      ackDisplayed(state.roomItems, 'room');
       setStatus(dom.roomStatus, '', false);
     } catch (error) {
       if (error.status !== 401) setStatus(dom.roomStatus, error.message, true);
@@ -524,7 +651,7 @@
     if (state.activeTab === 'room') updateRoomStatus();
   }
 
-  async function ackDisplayed(store) {
+  async function ackDisplayed(store, channel) {
     var ids = ordered(store)
       .filter(function (item) { return item.status === 'done' && !item.acked; })
       .map(function (item) { return item.id; })
@@ -534,6 +661,7 @@
       var data = await api('/api/muse-chat/ack', { method: 'POST', body: { ids: ids } });
       if (data && data.ok) {
         ids.forEach(function (id) { if (store[id]) store[id].acked = true; });
+        persist(channel, store);
       }
     } catch (error) { /* 다음 폴링에서 다시 시도 */ }
   }
@@ -817,7 +945,7 @@
       });
       if (data.item) {
         data.item._order = ++state.order;
-        state.deskItems[data.item.id] = data.item;
+        mergeItems(state.deskItems, [data.item], 'desk');
         renderDesk();
         updateDeskStatus();
       }
@@ -866,7 +994,7 @@
       var data = await api('/api/muse-chat/send', { method: 'POST', body: payload });
       if (data.item) {
         data.item._order = ++state.order;
-        state.roomItems[data.item.id] = data.item;
+        mergeItems(state.roomItems, [data.item], 'room');
         renderRoom(true);
       }
       dom.roomInput.value = '';
@@ -959,6 +1087,7 @@
     });
 
     dom.logoutButton.addEventListener('click', signOut);
+    if (dom.clearCache) dom.clearCache.addEventListener('click', tapClearCache);
 
     dom.deskTargets.addEventListener('click', function (event) {
       var button = event.target.closest('.target');

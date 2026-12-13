@@ -207,6 +207,9 @@ body {
 }
 .ghost-button:hover { background: var(--page); }
 .ghost-button:active { transform: translateY(1px); }
+.ghost-button.is-armed { color: var(--danger); border-color: var(--danger); background: #fef3f3; }
+
+#clear-cache { font-size: 11.5px; padding: 6px 9px; }
 
 /** 키 미설정 안내(제미나이) */
 .gemini-notice {
